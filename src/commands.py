@@ -19,32 +19,36 @@ def format_long_entry(node: VFSNode) -> str:
     return f"{file_type}{perms} 1 user group {size:>6} {node.name}"
 
 
+def _format_entries(entries: list, long_fmt: bool) -> str:
+  if long_fmt:
+    lines = [format_long_entry(item) for item in entries]
+    return "\n".join(lines) + "\n"
+  names = [f"{item.name}/" if item.is_dir else item.name for item in entries]
+  return " ".join(names) + "\n"
+
+
 def cmd_ls(
     vfs: VirtualFileSystem, cwd: list[str], args: list[str]
 ) -> tuple[bool, str]:
-    """List directory contents or file info in the VFS."""
-    long_fmt = "-l" in args
-    targets = [arg for arg in args if arg != "-l"]
-    target = targets[0] if targets else "."
+  """List directory contents or file info in the VFS."""
+  long_fmt = "-l" in args
+  targets = [arg for arg in args if arg != "-l"]
+  target = targets[0] if targets else "."
 
-    node, _ = vfs.resolve_path(cwd, target)
-    if node is None:
-        return False, f"ls: {target}: No such file or directory\n"
+  node, _ = vfs.resolve_path(cwd, target)
+  if node is None:
+    return False, f"ls: {target}: No such file or directory\n"
 
-    if not node.is_dir:
-        text = format_long_entry(node) if long_fmt else node.name
-        return True, f"{text}\n"
+  if not node.is_dir:
+    text = format_long_entry(node) if long_fmt else node.name
+    return True, f"{text}\n"
 
-    entries = sorted(node.children.values(), key=lambda item: item.name)
-    if not entries:
-        return True, ""
-    if long_fmt:
-        lines = [format_long_entry(item) for item in entries]
-        return True, "\n".join(lines) + "\n"
-    names = [
-        f"{item.name}/" if item.is_dir else item.name for item in entries
-    ]
-    return True, "  ".join(names) + "\n"
+  entries = sorted(node.children.values(), key=lambda item: item.name)
+  if not entries:
+    return True, ""
+
+  return True, _format_entries(entries, long_fmt)
+
 
 
 def cmd_cd(
@@ -161,43 +165,48 @@ def cmd_chmod(
 def _resolve_parent(
     vfs: VirtualFileSystem, cwd: list[str], path_str: str
 ) -> tuple[VFSNode | None, str]:
-    """Resolve parent directory node and target basename for a VFS path."""
-    if "/" not in path_str:
-        parent, _ = vfs.resolve_path(cwd, ".")
-        return parent, path_str
-    
-    parent_path, _, basename = path_str.rpartition("/")
-    parent_node, _ = vfs.resolve_path(cwd, parent_path if parent_path else "/")
-    return parent_node, basename
+  """Resolve parent directory node and target basename for a VFS path."""
+  if "/" not in path_str:
+    parent, _ = vfs.resolve_path(cwd, ".")
+    return parent, path_str
+
+  parent_path, _, basename = path_str.rpartition("/")
+  target_dir = parent_path or "/"
+  parent_node, _ = vfs.resolve_path(cwd, target_dir)
+  return parent_node, basename
+
+
+def _parse_cp_args(args: list[str]) -> tuple[bool, list[str]]:
+  """Extract recursive flag and positional paths from cp arguments."""
+  flags = {"-r", "-R"}
+  recursive = any(arg in flags for arg in args)
+  paths = [arg for arg in args if arg not in flags]
+  return recursive, paths
 
 
 def cmd_cp(
     vfs: VirtualFileSystem, cwd: list[str], args: list[str]
 ) -> tuple[bool, str]:
-    """Copy files or directories inside the in-memory VFS."""
-    recursive = "-r" in args or "-R" in args
-    paths = [arg for arg in args if arg not in ("-r", "-R")]
-    if len(paths) != MIN_CP_ARGS:
-        return False, "cp: invalid arguments (usage: cp [-r] <src> <dst>)\n"
+  """Copy files or directories inside the in-memory VFS."""
+  recursive, paths = _parse_cp_args(args)
+  if len(paths) != MIN_CP_ARGS:
+    return False, "cp: invalid arguments (usage: cp [-r] <src> <dst>)\n"
 
-    src_path, dst_path = paths
-    src_node, _ = vfs.resolve_path(cwd, src_path)
-    if src_node is None:
-        return False, f"cp: {src_path}: No such file or directory\n"
-    if src_node.is_dir and not recursive:
-        return False, f"cp: -r not specified; omitting directory '{src_path}'\n"
+  src_path, dst_path = paths
+  src_node, _ = vfs.resolve_path(cwd, src_path)
+  if src_node is None:
+    return False, f"cp: {src_path}: No such file or directory\n"
+  if src_node.is_dir and not recursive:
+    return False, f"cp: -r not specified; omitting directory '{src_path}'\n"
 
-    # Check if destination exists as an existing directory
-    dst_node, _ = vfs.resolve_path(cwd, dst_path)
-    if dst_node is not None and dst_node.is_dir:
-        dst_node.children[src_node.name] = vfs.clone_node(
-            src_node, src_node.name
-        )
-        return True, ""
-
-    # Otherwise, resolve parent and copy/rename to the new basename
-    parent_node, new_name = _resolve_parent(vfs, cwd, dst_path)
-    if parent_node is None or not parent_node.is_dir or not new_name:
-        return False, f"cp: cannot create '{dst_path}': No such directory\n"
-    parent_node.children[new_name] = vfs.clone_node(src_node, new_name)
+  dst_node, _ = vfs.resolve_path(cwd, dst_path)
+  if dst_node is not None and dst_node.is_dir:
+    dst_node.children[src_node.name] = vfs.clone_node(src_node, src_node.name)
     return True, ""
+
+  parent_node, new_name = _resolve_parent(vfs, cwd, dst_path)
+  if parent_node is None or not parent_node.is_dir or not new_name:
+    return False, f"cp: cannot create '{dst_path}': No such directory\n"
+
+  parent_node.children[new_name] = vfs.clone_node(src_node, new_name)
+  return True, ""

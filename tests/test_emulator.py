@@ -44,7 +44,7 @@ class TestAdditionalCommands(unittest.TestCase):
         self.assertIsNotNone(copied_file)
         self.assertEqual(copied_file.content, b"hello")
 
-        self.assertFalse(self.emu.execute_command("cp level1 level1_backup_fail"))
+        self.assertFalse(self.emu.execute_command("cp level1 backup_fail"))
         self.assertTrue(self.emu.execute_command("cp -r level1 level1_backup"))
         copied_inner, _ = self.emu.vfs.resolve_path(
             [], "level1_backup/level2/inner.txt"
